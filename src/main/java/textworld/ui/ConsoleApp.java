@@ -11,26 +11,46 @@ import java.util.Locale;
 import textworld.command.CommandParser;
 import textworld.command.LookCommand;
 import textworld.exception.GameException;
+import textworld.exception.SaveException;
 import textworld.game.Game;
 import textworld.game.GameEvent;
-import textworld.game.World;
-import textworld.io.WorldLoader;
+import textworld.io.GameSaves;
+import textworld.io.Replay;
+import textworld.io.SaveGame;
+import textworld.io.SaveGameJson;
+import textworld.io.WorldSources;
 
 /** Консольное приложение: читает команды, вызывает движок, печатает результат. */
 public final class ConsoleApp {
-    private final Game game;
+    private Game game;
     private final ConsoleRenderer renderer;
     private final CommandParser parser;
+    private String worldSource;
 
     /**
+     * Создаёт приложение без возможности сохранения (источник мира неизвестен).
+     *
      * @param game     игра
      * @param renderer слой вывода
      * @param parser   разборщик команд
      */
     public ConsoleApp(Game game, ConsoleRenderer renderer, CommandParser parser) {
+        this(game, renderer, parser, null);
+    }
+
+    /**
+     * Создаёт приложение с возможностью сохранять и загружать партии.
+     *
+     * @param game        игра
+     * @param renderer    слой вывода
+     * @param parser      разборщик команд
+     * @param worldSource источник мира («resource:/world.json» или путь к файлу), или null
+     */
+    public ConsoleApp(Game game, ConsoleRenderer renderer, CommandParser parser, String worldSource) {
         this.game = game;
         this.renderer = renderer;
         this.parser = parser;
+        this.worldSource = worldSource;
     }
 
     /**
@@ -50,24 +70,65 @@ public final class ConsoleApp {
             if (line == null) {
                 break;
             }
-            String cmd = line.trim().toLowerCase(Locale.ROOT);
-            if (cmd.equals("выход") || cmd.equals("quit") || cmd.equals("exit")) {
+            String[] words = line.trim().split("\\s+", 2);
+            String verb = words[0].toLowerCase(Locale.ROOT);
+            String arg = words.length > 1 ? words[1].trim() : "";
+            if (verb.equals("выход") || verb.equals("quit") || verb.equals("exit")) {
                 out.println("До встречи!");
                 break;
             }
-            if (cmd.equals("помощь") || cmd.equals("help")) {
+            if (verb.equals("помощь") || verb.equals("help")) {
                 out.println(HELP);
                 continue;
             }
             try {
-                List<GameEvent> events = cmd.equals("отмена") || cmd.equals("undo")
-                        ? game.undo()
-                        : game.perform(parser.parse(line));
-                print(out, events);
+                switch (verb) {
+                    case "сохранить", "save" -> saveGame(arg, out);
+                    case "загрузить", "load" -> loadGame(arg, out);
+                    case "журнал", "transcript" -> writeJournal(arg, out);
+                    case "отмена", "undo" -> print(out, game.undo());
+                    default -> print(out, game.perform(parser.parse(line)));
+                }
             } catch (GameException e) {
                 out.println("! " + e.getMessage());
             }
         }
+    }
+
+    private void saveGame(String arg, PrintStream out) {
+        if (worldSource == null) {
+            throw new SaveException("Сохранение недоступно: неизвестен источник мира.");
+        }
+        Path file = filePath(arg, "сохранить");
+        GameSaves.save(game, worldSource, file);
+        out.println("Игра сохранена: " + file);
+    }
+
+    private void loadGame(String arg, PrintStream out) {
+        Path file = filePath(arg, "загрузить");
+        SaveGame save = SaveGameJson.read(file);
+        Game loaded = GameSaves.restore(save);
+        game = loaded;
+        worldSource = save.worldSource();
+        out.println("Игра загружена: " + file);
+        if (loaded.isFinished()) {
+            out.println("Эта партия уже окончена.");
+        } else {
+            print(out, loaded.perform(new LookCommand()));
+        }
+    }
+
+    private void writeJournal(String arg, PrintStream out) {
+        Path file = filePath(arg, "журнал");
+        Replay.writeTranscript(game.journal(), file);
+        out.println("Журнал записан: " + file);
+    }
+
+    private static Path filePath(String arg, String command) {
+        if (arg.isEmpty()) {
+            throw new SaveException("Укажите имя файла: " + command + " <файл>");
+        }
+        return Path.of(arg);
     }
 
     private void print(PrintStream out, List<GameEvent> events) {
@@ -80,18 +141,28 @@ public final class ConsoleApp {
               взять <предмет>      бросить <предмет>
               открыть <направление>  (нужен ключ)
               осмотреться          инвентарь
-              отмена               помощь        выход""";
+              отмена               помощь        выход
+              сохранить <файл>     загрузить <файл>     журнал <файл>""";
 
     /**
      * Точка входа.
      *
-     * @param args необязательный путь к файлу мира; без него берётся встроенный world.txt
+     * @param args необязательный путь к файлу мира (.json или .txt); без него берётся встроенный world.json
      * @throws IOException при ошибке ввода-вывода
      */
     public static void main(String[] args) throws IOException {
-        World world = args.length > 0 ? WorldLoader.load(Path.of(args[0])) : WorldLoader.loadResource("/world.txt");
+        String source = args.length > 0 && !args[0].startsWith(WorldSources.RESOURCE_PREFIX)
+                ? Path.of(args[0]).toAbsolutePath().toString()
+                : args.length > 0 ? args[0] : WorldSources.RESOURCE_PREFIX + "/world.json";
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        new ConsoleApp(new Game(world), new ConsoleRenderer(), new CommandParser()).run(in, out);
+        Game game;
+        try {
+            game = new Game(WorldSources.load(source));
+        } catch (GameException e) {
+            System.err.println("Не удалось загрузить мир: " + e.getMessage());
+            return;
+        }
+        new ConsoleApp(game, new ConsoleRenderer(), new CommandParser(), source).run(in, out);
     }
 }
