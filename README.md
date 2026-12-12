@@ -11,8 +11,8 @@
 ```bash
 mvn test                      # прогнать тесты
 mvn package                   # собрать jar
-java -jar target/textworld-1.0.0.jar              # играть во встроенный мир
-java -jar target/textworld-1.0.0.jar my_world.txt # играть в свой мир из файла
+java -jar target/textworld-1.0.0.jar              # играть во встроенный мир (world.json)
+java -jar target/textworld-1.0.0.jar my_world.json # играть в свой мир (.json или .txt)
 mvn javadoc:javadoc           # сгенерировать javadoc (target/site/apidocs)
 ```
 
@@ -26,6 +26,8 @@ mvn javadoc:javadoc           # сгенерировать javadoc (target/site/
 | `открыть <направление>` | отпереть выход ключом из инвентаря |
 | `осмотреться`, `инвентарь` | посмотреть комнату / свои вещи |
 | `отмена` | отменить последнее действие, меняющее мир |
+| `сохранить <файл>` / `загрузить <файл>` | сохранить партию в JSON / загрузить её |
+| `журнал <файл>` | записать журнал партии в текстовый файл |
 | `помощь`, `выход` | справка / выйти |
 
 Цель встроенного мира: достать золотой кубок из подвала и вынести его в холл.
@@ -80,13 +82,83 @@ win     <id> | <комната> | <id предмета или -> | <текст> 
 
 ## Тесты
 
-JUnit 5, 64 сценария: граничные случаи правил (нет выхода, запертая дверь, нельзя взять тяжёлое,
+JUnit 5, 131 сценарий (64 на механику и 67 на надстройку 3 аттестации): граничные случаи правил (нет выхода, запертая дверь, нельзя взять тяжёлое,
 пустая история отмены), недопустимые действия → исключения, полная партия по зафиксированному
 сценарию, ошибки формата мира, консольный слой.
 
-## Как оформить историю коммитов (не менее 8)
+## Commit history plan (at least 8 commits)
 
-Например: 1) каркас Maven-проекта; 2) enum `Direction`, `ItemTrait`, record `Item`;
-3) `Room`, `Exit`, `Player`; 4) события и `Game`; 5) команды и `CommandParser`;
-6) исключения; 7) `WorldLoader` и `world.txt`; 8) консольный слой; 9) тесты; 10) README и javadoc.
-   Коммитьте **по мере того, как сами разбираете каждую часть**.
+1) Set up Maven project skeleton; 2) Add Direction, ItemTrait enums and Item record;
+3) Add Exit, Room and Player; 4) Add custom exception hierarchy;
+5) Add Command contract, GameEvent, triggers and Game engine; 6) Add player commands and CommandParser;
+7) Add WorldLoader and world.txt; 8) Add console layer; 9-11) Add tests; 12) Add README and javadoc.
+
+
+---
+
+# Этап 3: надстройка (JSON, файлы, повтор партии)
+
+Механика из этапа 2 **не переписывалась**: вся надстройка добавлена сверху (в `Game` добавлены только журнал и снимок состояния).
+
+## Новые классы
+
+```
+textworld
+├── game  GameSnapshot (record: снимок состояния) · Game.snapshot() · Game.journal()
+├── io    JsonWorldLoader      загрузка мира из JSON с проверкой ссылочной целостности
+│         WorldSources         источник мира: «resource:/…» или путь к файлу, формат по расширению
+│         SaveGame (record) · SaveGameJson (запись/чтение JSON) · GameSaves (сохранить/загрузить)
+│         Replay               повтор журнала, чтение и запись журнала в текстовый файл
+│         JsonFields           безопасное чтение полей JSON с путём к ошибке
+└── exception  SaveException
+```
+
+Для JSON используется библиотека **Gson** (дерево `JsonObject`/`JsonArray`).
+
+## Формат мира в JSON (`world.json`)
+
+```json
+{
+  "start": "hall",
+  "rooms":    [ { "id": "hall", "name": "Холл", "description": "..." } ],
+  "items":    [ { "id": "rusty_key", "name": "Ржавый ключ", "description": "...",
+                  "traits": ["PORTABLE", "KEY"], "room": "garden" } ],
+  "exits":    [ { "from": "hall", "direction": "NORTH", "to": "kitchen", "twoWay": true },
+                { "from": "hall", "direction": "DOWN",  "to": "cellar",  "key": "rusty_key" } ],
+  "triggers": [ { "id": "welcome", "type": "onEnter", "room": "garden", "text": "..." },
+                { "id": "victory", "type": "win", "room": "hall", "item": "golden_cup", "text": "..." } ]
+}
+```
+
+* `description`, `traits`, `room` у предмета, `twoWay`, `key`, `item` необязательны.
+* `key` допустим только на одностороннем выходе (`twoWay` не `true`).
+* Ссылки проверяются при загрузке; сообщение содержит путь, например:
+  `exits[3].to: неизвестная комната «nowhere»`, `items[0].traits[1]: неизвестный признак предмета «FLYING»`.
+* Старый текстовый формат (`world.txt`) продолжает работать; формат выбирается по расширению файла.
+
+## Сохранение и повтор партии
+
+Файл сохранения (JSON):
+
+```json
+{
+  "version": 1,
+  "worldSource": "resource:/world.json",
+  "journal": ["идти север", "идти восток", "взять ржавый ключ"],
+  "snapshot": { "currentRoom": "garden", "inventory": ["rusty_key"], "roomItems": { ... },
+                "unlockedExits": [], "firedTriggers": ["welcome_garden"], "finished": false }
+}
+```
+
+* **Журнал** (`journal`) — команды, менявшие мир, и записи «отмена». Он хранится в `Game` и пополняется автоматически.
+* **Снимок** (`snapshot`) — идентификаторы: где игрок, что у него и в комнатах, какие выходы отперты, какие триггеры сработали.
+* **Загрузка** = загрузить мир → повторить журнал (так восстанавливается и история для отмены) → сравнить полученный снимок с записанным.
+  Если не совпало, файл повреждён: `SaveException`. Это гарантирует «восстановление без потерь» и «повтор партии из журнала даёт ту же позицию».
+* Журнал можно сохранить в текстовый файл (`журнал <файл>`) и использовать как **автотест мира**:
+  `src/test/resources/walkthrough.txt` проходит игру до победы, и тест `ReplayTest` повторяет его на встроенном мире.
+
+## Тесты этапа 3
+
+67 новых сценариев: `JsonWorldLoaderTest` (19: загрузка и все виды ошибок JSON), `SnapshotAndJournalTest` (11),
+`ReplayTest` (9, включая прохождение из файла), `SaveGameTest` (17: сохранение, загрузка, повреждённые файлы),
+`WorldSourcesTest` (5), `ConsoleSaveLoadTest` (6). Тест `savingAndLoadingNeverPrintToConsole` подтверждает, что и надстройка ничего не печатает.
