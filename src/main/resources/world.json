@@ -1,0 +1,29 @@
+{
+  "start": "hall",
+  "rooms": [
+    { "id": "hall",    "name": "Холл",       "description": "Просторный холл с облупившейся лепниной. В полу виден тяжёлый люк." },
+    { "id": "kitchen", "name": "Кухня",      "description": "Пыльная кухня. Печь давно остыла." },
+    { "id": "garden",  "name": "Сад",        "description": "Заросший сад. Под яблоней что-то блестит." },
+    { "id": "library", "name": "Библиотека", "description": "Стены закрыты полками с рассыпающимися книгами." },
+    { "id": "cellar",  "name": "Подвал",     "description": "Сырой каменный подвал. Пахнет плесенью и стариной." }
+  ],
+  "items": [
+    { "id": "statue",     "name": "Каменная статуя", "description": "Огромная статуя рыцаря. Её не сдвинуть.", "traits": [],                      "room": "hall" },
+    { "id": "rusty_key",  "name": "Ржавый ключ",     "description": "Старый ключ от подвала.",                 "traits": ["PORTABLE", "KEY"],      "room": "garden" },
+    { "id": "lamp",       "name": "Лампа",           "description": "Масляная лампа, ещё тёплая.",             "traits": ["PORTABLE"],             "room": "library" },
+    { "id": "book",       "name": "Старая книга",    "description": "Страницы слиплись от сырости.",           "traits": ["PORTABLE"],             "room": "library" },
+    { "id": "golden_cup", "name": "Золотой кубок",   "description": "Тяжёлый кубок, усыпанный камнями.",       "traits": ["PORTABLE", "TREASURE"], "room": "cellar" }
+  ],
+  "exits": [
+    { "from": "hall",    "direction": "NORTH", "to": "kitchen", "twoWay": true },
+    { "from": "kitchen", "direction": "EAST",  "to": "garden",  "twoWay": true },
+    { "from": "hall",    "direction": "EAST",  "to": "library", "twoWay": true },
+    { "from": "hall",    "direction": "DOWN",  "to": "cellar",  "key": "rusty_key" },
+    { "from": "cellar",  "direction": "UP",    "to": "hall" }
+  ],
+  "triggers": [
+    { "id": "welcome_garden", "type": "onEnter", "room": "garden", "text": "Вы замечаете в траве ржавый ключ." },
+    { "id": "victory", "type": "win", "room": "hall", "item": "golden_cup",
+      "text": "Вы вынесли золотой кубок из подвала. Дом больше не хранит тайн. Победа!" }
+  ]
+}
